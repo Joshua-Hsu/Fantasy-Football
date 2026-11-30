@@ -294,7 +294,13 @@ from `roster.csv` + the committed `docs/dvp.js` + the DB, no network. It is
 a Python port of the app's `modelProj` (keep the two in lockstep; a test
 pins a hand-computed case), with `ppg` = season PPG blended 50/50 with
 last-3 PPG (`RECENT_FORM_WEIGHT`) from 3 games; usage counts only games
-before the sidecar's week. Prints a table per slot (top-3 alternatives),
+before the sidecar's week. **Personnel adjustments** (wk12 2026 Rhamondre
+miss): opposing core defenders flagged out/back move the projection
+(`DEF_FLAG_STEP`, capped; also in the app's `modelProj`), and an RB whose
+backfield mate (`MATE_MIN_OPP`+ opp/g) is Out/Doubtful on the official
+report gets a volume bump (`MATE_OUT_PER_OPP`, capped; Python only). The
+raw number and each adjustment print beside the projection (`proj_raw`,
+`adj` in `--json`). Prints a table per slot (top-3 alternatives),
 the unavailable list (OUT/DOUBTFUL/IR/bye) and questionable starters with
 the next man up; unmatched roster names fail loudly. Start every lineup
 answer from it.

@@ -20,10 +20,14 @@ in ``docs/app.js``)::
 
 each factor a clamped ratio to league average; DvP blends the current
 season with the baseline year by ``wNow = min(through_week / 6, .9)``; K
-keys off its own implied total, DST inverts the opponent's. The one
-deliberate difference is the ``ppg`` fed in: recent form is blended with
-the season average (``RECENT_FORM_WEIGHT``) once a player has
-``RECENT_FORM_MIN_GAMES`` games.
+keys off its own implied total, DST inverts the opponent's. Both then apply
+the opposing defense's personnel flags (``DEF_FLAG_STEP`` per core defender
+out, capped). Two deliberate differences here: the ``ppg`` fed in blends
+recent form with the season average (``RECENT_FORM_WEIGHT``) once a player
+has ``RECENT_FORM_MIN_GAMES`` games, and an RB whose backfield mate is ruled
+out gets a volume bump (``MATE_OUT_PER_OPP``) the app cannot compute because
+it has no per-player opportunity counts. The raw model number and every
+adjustment are printed next to the projection.
 
 Everything below ``resolve_roster`` / ``usage_rows`` is pure (payload +
 rows in, lineup out) so tests need neither network nor a populated DB.
@@ -44,6 +48,23 @@ from sqlalchemy.orm import Session
 #: before that the season average already IS recent form.
 RECENT_FORM_WEIGHT = 0.5
 RECENT_FORM_MIN_GAMES = 3
+
+#: Personnel adjustments (the wk12 2026 Rhamondre miss: the command printed
+#: three Chargers core defenders out and Henderson out on his row, projected
+#: him 8.3 off the raw model, and he scored 40). Both are bounded and shown
+#: next to the raw number so the reader sees what moved it.
+#: Each opposing core defender flagged ``out`` (``FF_DVP.flags``, >= 60% of
+#: snaps) lifts a QB/RB/WR/TE projection by this much; one flagged ``back``
+#: lowers it. Net effect capped at +/- ``DEF_FLAG_CAP``.
+DEF_FLAG_STEP = 0.04
+DEF_FLAG_CAP = 0.12
+#: An RB whose same-team RB (a mate with >= ``MATE_MIN_OPP`` opportunities a
+#: game this season) is Out/Doubtful on the official report inherits that
+#: volume: ``MATE_OUT_PER_OPP`` per opportunity the mate averaged, capped at
+#: ``MATE_OUT_CAP`` (Henderson at ~8 opp/g -> +12%).
+MATE_OUT_PER_OPP = 0.015
+MATE_OUT_CAP = 0.20
+MATE_MIN_OPP = 4.0
 
 #: League lineup (CLAUDE.md): 1 QB / 2 RB / 2 WR / 1 TE / 1 FLEX / 1 K / 1 DEF.
 SLOTS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -199,13 +220,37 @@ def resolve_roster(session: Session, roster: list[dict], year: int,
                                   not games[p.id], not p.active))
         p = cands[0]
         u = games[p.id]
+        pos = r["pos"] or p.position
+        team = p.current_team or r["team"]
         rows.append({
-            "name": p.full_name, "pos": r["pos"] or p.position,
-            "team": p.current_team or r["team"], "roster_team": r["team"],
-            "roster_status": p.status, "locked": (p.current_team or r["team"]) in final,
+            "name": p.full_name, "pos": pos,
+            "team": team, "roster_team": r["team"],
+            "roster_status": p.status, "locked": team in final,
+            "mates": backfield_mates(session, p, team, year, week) if pos == "RB" else [],
             **_summarise(u),
         })
     return rows, unmatched
+
+
+def backfield_mates(session: Session, player, team: str, year: int,
+                    before_week: int | None = None) -> list[dict]:
+    """Same-team RBs with >= ``MATE_MIN_OPP`` opportunities a game this season.
+
+    ``[{"n": name, "opp_pg": x}]`` - the volume that lands on ``player`` when
+    the mate is ruled out (``evaluate`` reads the official report for that).
+    """
+    from .models import Player
+
+    out = []
+    for m in session.execute(select(Player).where(
+            Player.position == "RB", Player.current_team == team, Player.id != player.id)).scalars():
+        g = _usage(session, m.id, year, before_week)
+        if not g:
+            continue
+        opp_pg = sum(x["tgt"] + x["car"] for x in g) / len(g)
+        if opp_pg >= MATE_MIN_OPP:
+            out.append({"n": m.full_name, "opp_pg": round(opp_pg, 1)})
+    return sorted(out, key=lambda m: -m["opp_pg"])
 
 
 def _usage(session: Session, player_id: int, year: int, before_week: int | None = None) -> list[dict]:
@@ -354,13 +399,41 @@ def evaluate(payload: dict, rows: list[dict], injuries: list[dict] | None = None
         e["opp_it"] = (vegas.get(d) or {}).get("it") if d else None
         e["ppg"] = model_ppg(e.get("season_ppg"), e.get("last3") or [], e.get("games") or 0)
         p = model.proj(e["ppg"], pos, team, d)
-        e["proj"] = round(p, 1) if p is not None else None
+        e["proj_raw"] = round(p, 1) if p is not None else None
+        dflags = (flags.get(d) or []) if pos not in ("K", "DST") else []
         e["def_flags"] = [f"{'▼' if f.get('w') == 'out' else '▲'} {f.get('n')} {f.get('w')}"
-                          + (" (report)" if f.get("src") == "rpt" else "")
-                          for f in (flags.get(d) or [])] if pos not in ("K", "DST") else []
+                          + (" (report)" if f.get("src") == "rpt" else "") for f in dflags]
         off_row = None if pos == "DST" else _official_for(off, e["name"], team)
         e["official"] = off_row["st"] if off_row else None
         e["injury"] = off_row.get("inj") if off_row else None
+        # Personnel adjustments, each shown next to the raw number.
+        e["adj"] = []
+        factor = 1.0
+        if p is not None:
+            outs = sum(1 for f in dflags if f.get("w") == "out")
+            backs = sum(1 for f in dflags if f.get("w") == "back")
+            df = _clamp(1 + DEF_FLAG_STEP * (outs - backs), 1 - DEF_FLAG_CAP, 1 + DEF_FLAG_CAP)
+            if df != 1:
+                e["adj"].append(f"{df - 1:+.0%} {outs} def out" if outs > backs
+                                else f"{df - 1:+.0%} {backs} def back")
+                factor *= df
+            if pos == "RB":
+                bump = 0.0
+                for m in e.get("mates") or []:
+                    mo = _official_for(off, m["n"], team)
+                    # The official report, or the analysis sheet's newest row
+                    # (news lands before the report: Henderson's illness in
+                    # wk12 2026 was in the press on Wednesday and never made
+                    # the nflverse file).
+                    sheet = (notes.get(norm_name(m["n"])) or {}).get("st") or ""
+                    sheet_out = sheet.lower().startswith(("out", "doubtful"))
+                    if (mo and mo.get("st") in EXCLUDE_STATUSES) or (not mo and sheet_out):
+                        b = min(MATE_OUT_PER_OPP * m["opp_pg"], MATE_OUT_CAP - bump)
+                        if b > 0:
+                            bump += b
+                            e["adj"].append(f"{b:+.0%} {m['n']} out ({m['opp_pg']:.0f} opp/g)")
+                factor *= 1 + bump
+        e["proj"] = round(p * factor, 1) if p is not None else None
         note = notes.get(norm_name(e["name"]))
         e["note"] = (f"{note.get('d', '')} {note.get('st', '')}: {note.get('inj', '')}"
                      + (f" - {note['tl']}" if note.get("tl") else "")) if note else None
@@ -441,7 +514,8 @@ def build_lineup(payload: dict, rows: list[dict], injuries: list[dict] | None = 
 # --------------------------------------------------------------------------
 
 _SLIM = ("name", "pos", "team", "opp", "rk", "rk3", "trend", "it", "opp_it", "season_ppg",
-         "ppg", "games", "last3", "proj", "official", "flag", "locked", "def_flags", "next_man_up")
+         "ppg", "games", "last3", "proj", "proj_raw", "adj", "official", "flag", "locked",
+         "def_flags", "next_man_up")
 
 
 def _slim(e: dict | None) -> dict | None:
@@ -484,6 +558,8 @@ def _row(e: dict, role: str) -> str:
         flag += f"; next man up: {e['next_man_up']}"
     proj = f"**{e['proj']:.1f}**" if e.get("proj") is not None and role == "start" else (
         f"{e['proj']:.1f}" if e.get("proj") is not None else "n/a")
+    if e.get("adj"):
+        proj += f" (raw {e['proj_raw']:.1f}: {', '.join(e['adj'])})"
     return (f"| {role} | {e['name']} ({e['pos']}, {e['team']}) | {e['opp']} | {rk(e.get('rk'))} / "
             f"{rk(e.get('rk3'))} / {tr} | {it_s} | {_last3(e)} | {proj} | {flag} |")
 
@@ -523,6 +599,10 @@ def render_markdown(result: dict) -> str:
     lines.append(
         f"_Proj = app matchup model (ppg x vegas^.45 x dvp^.35 x pace^.2; K own implied, "
         f"DST opponent's inverted); ppg = season PPG blended {int(100 * result['recent_form_weight'])}% "
-        f"with last-3 PPG from 3 games. Rk: 1 = toughest, 32 = softest; trend = last-3 rank minus "
+        f"with last-3 PPG from 3 games. Proj in parentheses = the raw model and what moved it: "
+        f"{int(100 * DEF_FLAG_STEP)}% per opposing core defender out (minus per one back, "
+        f"capped {int(100 * DEF_FLAG_CAP)}%) and, for an RB, {100 * MATE_OUT_PER_OPP:g}% per "
+        f"opportunity/game of a backfield mate ruled Out/Doubtful (capped {int(100 * MATE_OUT_CAP)}%). "
+        f"Rk: 1 = toughest, 32 = softest; trend = last-3 rank minus "
         f"season rank (+ = softer lately). {result['snaps']}._")
     return "\n".join(lines)
