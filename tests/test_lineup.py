@@ -110,6 +110,42 @@ def test_flex_takes_best_remaining_rb_wr_te_and_alternatives_are_ranked():
     assert "## FLEX" in md and "R3 (RB, X)" in md
 
 
+def test_personnel_adjustments_are_bounded_and_shown():
+    # Three opposing core defenders out: +12% (cap); the mate out adds
+    # 1.5% x 8 opp/g = +12% on top. Raw stays visible.
+    payload = _payload(
+        flags={"A": [{"n": "D1", "p": "S", "w": "out"}, {"n": "D2", "p": "CB", "w": "out"},
+                     {"n": "D3", "p": "LB", "w": "out"}, {"n": "D4", "p": "DL", "w": "out"}]},
+        official=[{"n": "Mate", "tm": "X", "pos": "RB", "st": "OUT", "inj": "Illness", "prac": "DNP"}])
+    rb = {**_row("Lead Back", "RB", "X", 10), "mates": [{"n": "Mate", "opp_pg": 8.0}]}
+    wr = _row("Wide Guy", "WR", "X", 10)
+    k = _row("Kicker", "K", "X", 8)
+    res = build_lineup(payload, [rb, wr, k])
+    slots = {s["slot"]: s["starter"] for s in res["slots"]}
+    assert slots["RB1"]["proj_raw"] == pytest.approx(9.7, abs=0.05)
+    assert slots["RB1"]["proj"] == pytest.approx(9.7368 * 1.12 * 1.12, abs=0.06)
+    assert slots["RB1"]["adj"] == ["+12% 4 def out", "+12% Mate out (8 opp/g)"]
+    assert slots["WR1"]["adj"] == ["+12% 4 def out"]  # flags only; no backfield
+    assert slots["K"]["adj"] == [] and slots["K"]["proj"] == slots["K"]["proj_raw"]
+    assert "(raw 9.7: +12% 4 def out, +12% Mate out (8 opp/g))" in render_markdown(res)
+    # One defender back lowers it; a mate under MATE_MIN_OPP or not Out does nothing.
+    payload2 = _payload(flags={"A": [{"n": "D1", "p": "S", "w": "back"}]},
+                        official=[{"n": "Mate", "tm": "X", "pos": "RB", "st": "QUESTIONABLE",
+                                   "inj": "Knee", "prac": "LP"}])
+    res2 = build_lineup(payload2, [dict(rb), wr])
+    rb1 = res2["slots"][1]["starter"]
+    assert rb1["adj"] == ["-4% 1 def back"]
+    assert rb1["proj"] == pytest.approx(9.7368 * 0.96, abs=0.06)
+    # The analysis sheet counts when the mate is not on the official report
+    # yet (news before the Friday file); the report wins once he is on it.
+    res3 = build_lineup(_payload(), [dict(rb), wr],
+                        injuries=[{"n": "Mate", "st": "out (illness)", "inj": "illness", "d": "2026-11-25"}])
+    assert res3["slots"][1]["starter"]["adj"] == ["+12% Mate out (8 opp/g)"]
+    res4 = build_lineup(payload2, [dict(rb), wr],
+                        injuries=[{"n": "Mate", "st": "out", "inj": "x", "d": "2026-11-25"}])
+    assert res4["slots"][1]["starter"]["adj"] == ["-4% 1 def back"]  # report says QUESTIONABLE
+
+
 def test_questionable_starter_flagged_with_next_man_up():
     payload = _payload(official=[{"n": "Q Back", "tm": "X", "pos": "RB", "st": "QUESTIONABLE",
                                   "inj": "Ankle", "prac": "LP"}])
@@ -144,12 +180,21 @@ def _seed(session):
     session.flush()
     p = Player(full_name="Kenneth Walker III", position="RB", slug="kw3", current_team="X",
                status="ACT", active=1)
-    session.add(p)
+    # Backfield mates: one with real volume (5 opp/g), one under the floor.
+    mate = Player(full_name="Zach Charbonnet", position="RB", slug="zc", current_team="X",
+                  status="ACT", active=1)
+    scrub = Player(full_name="Scrub Back", position="RB", slug="sb", current_team="X",
+                   status="ACT", active=1)
+    session.add_all([p, mate, scrub])
     session.flush()
     for g in games:
         yards = 300 if g.week == 7 else 10 * g.week
         session.add(PlayerGameStats(player_id=p.id, game_id=g.id, team_id=x.id,
                                     rush_attempts=g.week, rush_yards=yards, targets=2))
+        session.add(PlayerGameStats(player_id=mate.id, game_id=g.id, team_id=x.id,
+                                    rush_attempts=4, rush_yards=20, targets=1))
+        session.add(PlayerGameStats(player_id=scrub.id, game_id=g.id, team_id=x.id,
+                                    rush_attempts=1, rush_yards=3, targets=0))
         session.add(TeamGameStats(team_id=x.id, game_id=g.id, is_home=g.home_team_id == x.id,
                                   points_allowed=17, sacks=2))
     session.commit()
@@ -169,6 +214,7 @@ def test_resolve_roster_usage_and_unmatched(session):
     assert kw["last3"][-1] == {"wk": 5, "tgt": 2, "car": 5, "pts": 5.0}
     assert kw["season_ppg"] == pytest.approx(3.0)
     assert kw["locked"] is True
+    assert kw["mates"] == [{"n": "Zach Charbonnet", "opp_pg": 5.0}]  # Scrub Back under the floor
     assert rows[1]["pos"] == "DST" and rows[1]["games"] == 5
     assert norm_name("Kenneth Walker III") == norm_name("kenneth  walker")
 

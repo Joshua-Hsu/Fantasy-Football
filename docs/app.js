@@ -1046,7 +1046,15 @@
       var dvpF = (blended != null && dvpAvg[e.pos]) ? clamp(blended / dvpAvg[e.pos], 0.75, 1.3) : 1;
       var p = d && paceOf(d);
       var pF = (p && avgOpl) ? clamp(p.opl / avgOpl, 0.85, 1.15) : 1;
-      return e.ppg * Math.pow(vF, 0.45) * Math.pow(dvpF, 0.35) * Math.pow(pF, 0.2);
+      // Personnel flags (lineup.py DEF_FLAG_STEP / DEF_FLAG_CAP - keep in
+      // lockstep): 4% per opposing core defender out, minus 4% per one
+      // back, net capped at 12%. The wk12 2026 Rhamondre miss: three
+      // Chargers starters out were printed and ignored.
+      var fl = (V.flags && d && V.flags[d]) || [];
+      var net = 0;
+      fl.forEach(function (f) { net += (f.w === "out" ? 1 : -1); });
+      var flagF = clamp(1 + 0.04 * net, 0.88, 1.12);
+      return e.ppg * Math.pow(vF, 0.45) * Math.pow(dvpF, 0.35) * Math.pow(pF, 0.2) * flagF;
     };
     // Two injury layers: the official report (V.official - designation,
     // injury, practice; tokenless, refreshed by the Action) and the analysis
@@ -1144,7 +1152,8 @@
         "<th class='note-col'>Notes</th></tr></thead><tbody>" + myRows + "</tbody></table></div>" +
         "<p class='muted'>Proj = matchup model: season PPG scaled by Vegas implied " +
         "total (weight .45), opponent points allowed to the position (.35, " +
-        "last-season-weighted early) and pace (.2); the arrow is the edge vs " +
+        "last-season-weighted early) and pace (.2), then 4% per opposing core " +
+        "defender out (capped 12%); the arrow is the edge vs " +
         "the player's own average. ImpTot = Vegas implied points for the player's offense " +
         "(green 26+, red 17.5-); hover for the game total. " +
         "Green = soft by both seasons, red = tough by both, no color = they disagree. " +

@@ -28,7 +28,16 @@ with the reasons, so the judgment does not drift between sessions.
    JS numbers must agree to 0.1 on the same inputs - add a test that pins a
    hand-computed case. Use **recent form** explicitly: `ppg` in the model is
    a blend of season PPG and last-3 PPG weighted 50/50 once a player has 3
-   games (document the weight as a constant).
+   games (document the weight as a constant). **Personnel adjustments**
+   (added after the wk12 2026 Rhamondre miss): the opposing defense's
+   `flags` move the projection (`DEF_FLAG_STEP` per core defender out,
+   minus per one back, net capped at `DEF_FLAG_CAP`; the app's `modelProj`
+   applies the same factor), and an RB whose same-team RB with
+   `MATE_MIN_OPP`+ opportunities a game is Out/Doubtful on the official
+   report gets `MATE_OUT_PER_OPP` per opportunity, capped at `MATE_OUT_CAP`
+   (Python only - the app has no opportunity counts). The output prints the
+   raw model number and every adjustment next to the projection; `--json`
+   carries `proj_raw` and `adj`.
 4. Lineup slots: 1 QB, 2 RB, 2 WR, 1 TE, 1 FLEX (RB/WR/TE), 1 K, 1 DST
    (CLAUDE.md league settings). Greedy fill by projected points is fine, but
    the FLEX must consider the best remaining RB/WR/TE and the output must
