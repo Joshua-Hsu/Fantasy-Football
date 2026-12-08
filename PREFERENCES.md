@@ -118,6 +118,11 @@ nothing lives in chat memory.
 - When the owner states a preference as a question ("is X not a play?"), run
   the full case for X before answering. (wk5, ~2026-10-10; PLAYBOOK graded
   misses, Evans @SEA)
+- **Seeding does not matter; the playoffs do.** Six teams make it. Once a
+  playoff spot is safe on the tiebreak, the last regular-season week is not
+  worth a claim or a drop that costs playoff-week value (no one-week K/DST
+  stream for a bye); waiver moves from that point are for weeks 15-17.
+  (wk14, 2026-12-08, decisions.csv USER row)
 
 ## Reporting preferences
 
