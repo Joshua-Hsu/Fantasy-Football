@@ -143,10 +143,15 @@ then $1-3 fills including a TE, one QB, K and DST at $1, $0 left over.
    season and backfill if so.
 6. **TE and DST.** Both slots were streamed by the week and both were
    below replacement in the playoffs. Worth a draft-day rule for 2027.
-7. **Ceiling in the valuation.** `compute_values` prices points linearly
-   (VOR), so it cannot see that 20-point games cluster in the top tier.
-   Add a boom-rate column (games of 20+ per season) to the master and the
-   packet, and a star premium to the dollar curve, before the 2027 draft.
+7. **Ceiling in the valuation - built 2027-01-01.** The packet, master CSV
+   and app now carry a `20+` column (games of 20+ points last season, 4+
+   bolded) and prices take a small star premium (`--star-premium`, default
+   0.25). Correction to the draft lessons above: the back-test showed the
+   linear prices did NOT under-rate stars. The pre-draft board had Gibbs at
+   $94 (paid $74), McCaffrey $80 (paid $66) and Hampton at $28 (we paid
+   $48), Rice $14 (we paid $26). The packet said to buy the stars and not
+   the middle; the draft went the other way. The 2027 rule is to bid to
+   Rec$ on the top tier and stop at Rec$ in the middle.
 
 ## Off-season state (what is switched off)
 

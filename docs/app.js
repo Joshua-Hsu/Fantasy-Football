@@ -600,8 +600,14 @@
       });
       var hasBkp = pos !== "DST";
       var shareCols = { RB: ["Tgt%", "Rush%"], WR: ["Tgt%", "Rush%"], TE: ["Tgt%", "Rush%"] }[pos] || [];
-      var cols = 6 + shareCols.length + (hasBkp ? 3 : 0);
-      var head = "<tr><th class='note-col'>Tier</th><th>Tm</th><th>PPG</th><th>Starter</th>" +
+      // "20+" = games of 20+ fantasy points last season (data.js `boom`);
+      // 4 or more (bold) is where a ceiling repeated the next year.
+      var hasBoom = pos !== "DST" && pos !== "K" &&
+        pool.some(function (x) { return x.boom != null; });
+      var cols = 6 + (hasBoom ? 1 : 0) + shareCols.length + (hasBkp ? 3 : 0);
+      var head = "<tr><th class='note-col'>Tier</th><th>Tm</th><th>PPG</th>" +
+        (hasBoom ? "<th title='Games of 20+ fantasy points last season'>20+</th>" : "") +
+        "<th>Starter</th>" +
         shareCols.map(function (h) { return "<th>" + h + "</th>"; }).join("") +
         "<th>$</th><th>Bid</th>" +
         (hasBkp ? "<th>Bkp PPG</th><th>Backup</th><th>Bid</th>" : "") + "</tr>";
@@ -623,7 +629,9 @@
         }
         var c = e.cols || {};
         body += "<tr><td class='note-col'>" + esc(label) + "</td><td>" + esc(e.team) +
-          "</td><td>" + (e.rookie ? "R" : Math.max(0, e.ppg)) + "</td><td class='pk-name'>" + esc(e.name) +
+          "</td><td>" + (e.rookie ? "R" : Math.max(0, e.ppg)) + "</td>" +
+          (hasBoom ? "<td>" + (e.boom == null ? "" : (e.boom >= 4 ? "<b>" + e.boom + "</b>" : e.boom)) + "</td>" : "") +
+          "<td class='pk-name'>" + esc(e.name) +
           "</td>" +
           shareCols.map(function (h) { return "<td>" + esc(c[h] == null ? "" : c[h]) + "</td>"; }).join("") +
           "<td>" + (e.price != null ? "$" + Math.round(e.price) : "") + "</td><td class='bid'></td>" +

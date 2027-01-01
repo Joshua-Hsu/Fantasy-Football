@@ -25,6 +25,8 @@ from .valuation import (
     LeagueConfig,
     _latest_season,
     compute_values,
+    BOOM_STAR,
+    boom_games,
 )
 
 # A few soft fills cycled per tier so tier bands are easy to scan.
@@ -52,6 +54,7 @@ class BoardRow(NamedTuple):
     w3yr: float
     position: str
     is_rookie: bool
+    boom: int = 0   # games of 20+ fantasy points last season
 
 
 def effective_pool_ratings(
@@ -170,7 +173,7 @@ def build_board(
                     dollars=r.dollars,
                     user_rating=round(ratings.get(r.key, r.basis_value), 1),
                     total=r.total, ppg=r.ppg, w3yr=r.w3yr, position=pos,
-                    is_rookie=r.is_rookie,
+                    is_rookie=r.is_rookie, boom=r.boom,
                 )
             )
         board[pos] = out
@@ -287,6 +290,7 @@ def build_webapp_data(
     byes = _team_byes(session)
     tshares = _target_shares(session, last_year) if last_year else {}
     rshares = _rush_shares(session, last_year) if last_year else {}
+    booms = boom_games(session, last_year, rules) if last_year else {}
     totals = _fantasy_totals(session, last_year, rules) if last_year else []
     fppg = {t[0]: t[6] for t in totals}
     fname_ppg = {t[1].lower(): t[6] for t in totals}
@@ -336,8 +340,10 @@ def build_webapp_data(
             "stat": _format_statline(r.key, r.position, pstats, dstats),
             "tmoff": _format_team_context(r.team, r.position, toff),
             "cols": _stat_columns(r.key, r.position, r.team, pstats, toff, dstats,
-                                  ages, byes, tshares, rshares),
+                                  ages, byes, tshares, rshares, booms),
         }
+        if r.position not in ("DST", "K") and not r.is_rookie:
+            row["boom"] = booms.get(r.key, 0)
         # The master's tier for this player (pins already applied): seeds the
         # commissioner's #/admin board. The pick game itself stays rating-based.
         if tier_map.get(r.key):
@@ -479,6 +485,7 @@ def write_webapp_data(
     last_year = year or _latest_season(session)
     totals = _fantasy_totals(session, last_year, rules) if last_year else []
     pstats = _player_last_year(session, last_year) if last_year else {}
+    booms = boom_games(session, last_year, rules) if last_year else {}
     toff = _team_offense(session, last_year) if last_year else {}
     pf = _team_points_for(session, last_year) if last_year else {}
 
@@ -530,6 +537,7 @@ def write_webapp_data(
             s.get("rush_attempts", 0), s.get("rush_yards", 0), s.get("rush_touchdowns", 0),
             s.get("targets", 0), s.get("receptions", 0),
             s.get("receiving_yards", 0), s.get("receiving_touchdowns", 0),
+            booms.get(key, 0),
         ])
     qbstats = []
     for key, name, pos, team, g, fpts, ppg in [t for t in totals if t[2] == "QB"][:40]:
@@ -539,6 +547,7 @@ def write_webapp_data(
             s.get("pass_yards", 0), s.get("pass_touchdowns", 0),
             s.get("interceptions_thrown", 0),
             s.get("rush_attempts", 0), s.get("rush_yards", 0), s.get("rush_touchdowns", 0),
+            booms.get(key, 0),
         ])
 
     # Leaderboard for the levels page: keep it bounded (top 1000 committers).
@@ -554,10 +563,10 @@ def write_webapp_data(
         "base": base or "",
         "top200_headers": ["Player", "Tm", "Pos", "G", "FPTS", "PPG",
                            "RuAtt", "RuYds", "RuTD",
-                           "Tgt", "Rec", "ReYds", "ReTD"],
+                           "Tgt", "Rec", "ReYds", "ReTD", "20+"],
         "top200": top200,
         "qb_headers": ["Player", "Tm", "G", "FPTS", "PPG",
-                       "PaYds", "PaTD", "INT", "RuAtt", "RuYds", "RuTD"],
+                       "PaYds", "PaTD", "INT", "RuAtt", "RuYds", "RuTD", "20+"],
         "qbstats": qbstats,
     }
     with open(path, "w") as fh:
@@ -688,7 +697,7 @@ def _format_team_context(team: str, pos: str, toff: dict) -> str:
 
 # Canonical individual stat columns (each sortable) used by the CSVs and app.
 CSV_STAT_HEADERS = [
-    "Bye", "Age",
+    "Bye", "Age", "20+",
     "PaYds", "PaTD", "INT", "RuAtt", "RuYds", "RuTD", "Tgt", "Rec", "ReYds", "ReTD",
     "Tgt%", "Rush%", "RZTgt",
     "FGM", "FGA", "XPM", "DefPA", "DefSk", "DefINT", "DefTD",
@@ -754,11 +763,17 @@ def _target_shares(session: Session, year: int) -> dict[str, float]:
 
 def _stat_columns(key: str, pos: str, team: str, pstats: dict, toff: dict, dstats: dict,
                   ages: dict | None = None, byes: dict | None = None,
-                  tshares: dict | None = None, rshares: dict | None = None) -> dict:
-    """One value per CSV_STAT_HEADERS column for an entity (blank where N/A)."""
+                  tshares: dict | None = None, rshares: dict | None = None,
+                  booms: dict | None = None) -> dict:
+    """One value per CSV_STAT_HEADERS column for an entity (blank where N/A).
+
+    ``20+`` = games of 20+ fantasy points last season (``boom_games``): the
+    week-winning ceiling the points columns cannot show.
+    """
     c: dict[str, object] = {h: "" for h in CSV_STAT_HEADERS}
     c["Age"] = (ages or {}).get(key, "")
     c["Bye"] = (byes or {}).get(team, "")
+    c["20+"] = (booms or {}).get(key, "") if pos not in ("DST", "K") else ""
     c["Tgt%"] = (tshares or {}).get(key, "") if pos in ("RB", "WR", "TE") else ""
     c["Rush%"] = (rshares or {}).get(key, "") if pos in ("RB", "WR", "TE") else ""
     if pos == "DST":
@@ -1000,6 +1015,7 @@ def write_tiers_csv(
     byes = _team_byes(session)
     tshares = _target_shares(session, last_year) if last_year else {}
     rshares = _rush_shares(session, last_year) if last_year else {}
+    booms = boom_games(session, last_year, rules) if last_year else {}
 
     notes = notes or {}
     with open(path, "w", newline="") as fh:
@@ -1013,7 +1029,7 @@ def write_tiers_csv(
             r = by_key.get(key)
             pos = r.position if r else ""
             cols = _stat_columns(key, pos, r.team if r else "", pstats, toff, dstats,
-                                 ages, byes, tshares, rshares)
+                                 ages, byes, tshares, rshares, booms)
             rating = ratings.get(key)
             writer.writerow(
                 [_safe_cell(key), tier, round(rating, 2) if rating is not None else "",
@@ -1333,6 +1349,7 @@ def write_cheatsheet(
     fppg = {t[0]: t[6] for t in totals}          # {p<gsis>: fantasy PPG}
     fname_ppg = {t[1].lower(): t[6] for t in totals}  # by name, for override rows
     player_stats = _player_last_year(session, last_year) if last_year else {}
+    booms = boom_games(session, last_year, rules) if last_year else {}
     team_off = _team_offense(session, last_year) if last_year else {}
     pf = _team_points_for(session, last_year) if last_year else {}
 
@@ -1349,6 +1366,7 @@ def write_cheatsheet(
     # Bold+underline marks the half-PPR gold: RBs with WR-caliber receiving
     # usage. A font mark, not a fill, so heat/tier colors stay visible.
     rcv_font = Font(bold=True, underline="single")
+    boom_font = Font(bold=True, color="38761D")  # a repeatable ceiling
     elite_rcv = _elite_receiving_rbs(
         [t[0] for t in totals if t[2] == "RB"], player_stats)
 
@@ -1386,7 +1404,10 @@ def write_cheatsheet(
         # Market context (Yahoo projected / Yahoo live avg / FantasyPros)
         # sits between our Rec$ and your Bid, so the whole pricing picture
         # reads left-to-right without leaving the tab.
-        headers = (["Tier", "Team", "PPG", "Starter"] + shares
+        # "20+" = games of 20+ fantasy points last season; BOOM_STAR or more
+        # (bold) is the line where a ceiling repeated the next year.
+        boom_hdr = ["20+"] if pos not in ("DST", "K") else []
+        headers = (["Tier", "Team", "PPG"] + boom_hdr + ["Starter"] + shares
                    + ["Rec$", "Yah$", "YahAvg$", "FP$", "Bid"]
                    + (["Bkp PPG", "Backup"]
                       + ["Bkp " + sh for sh in shares]
@@ -1413,7 +1434,10 @@ def write_cheatsheet(
                 )
             name = r.name + (" (R)" if r.is_rookie else "")
             ppg = "" if r.is_rookie else r.ppg
-            line: list = [label if first_of_tier else "", r.team, ppg, name]
+            line: list = [label if first_of_tier else "", r.team, ppg]
+            if boom_hdr:
+                line.append("" if r.is_rookie else r.boom)
+            line.append(name)
             for sh in shares:
                 src = tshares if sh == "Tgt%" else rshares
                 line.append(src.get(r.key, ""))
@@ -1432,6 +1456,8 @@ def write_cheatsheet(
                 ws.cell(row=row_i, column=c).fill = _tier_fill(r.tier)
             if pos == "RB" and r.key in elite_rcv and "Tgt%" in headers:
                 ws.cell(row=row_i, column=headers.index("Tgt%") + 1).font = rcv_font
+            if boom_hdr and not r.is_rookie and r.boom >= BOOM_STAR:
+                ws.cell(row=row_i, column=headers.index("20+") + 1).font = boom_font
             ws.cell(row=row_i, column=1).alignment = wrap
             for money in ("Rec$", "Yah$", "YahAvg$", "FP$"):
                 ws.cell(row=row_i,
@@ -1439,7 +1465,7 @@ def write_cheatsheet(
             bid_cells[r.key] = (ws.title, f"{get_column_letter(bid_col)}{row_i}")
 
         ws.freeze_panes = "A2"
-        widths = ([26, 6, 7, 22] + [6] * len(shares) + [7, 7, 8, 6, 7]
+        widths = ([26, 6, 7] + [5] * len(boom_hdr) + [22] + [6] * len(shares) + [7, 7, 8, 6, 7]
                   + ([8, 20] + [7] * len(shares) + [8] if has_backup else []))
         for c, w in zip(range(1, len(headers) + 1), widths):
             ws.column_dimensions[get_column_letter(c)].width = w
@@ -1521,7 +1547,7 @@ def write_cheatsheet(
     ws = wb.create_sheet(f"{last_year} Top 200 Stats"[:31])
     t2_headers = ["Rk", "Player", "Tm", "Pos", "G", "FPTS", "PPG",
                   "RuAtt", "RuYds", "RuTD",
-                  "Tgt", "Rec", "ReYds", "ReTD"]
+                  "Tgt", "Rec", "ReYds", "ReTD", "20+"]
     ws.append(t2_headers)
     for c in range(1, len(t2_headers) + 1):
         ws.cell(row=1, column=c).font = header_font
@@ -1535,7 +1561,10 @@ def write_cheatsheet(
             s.get("rush_attempts", 0), s.get("rush_yards", 0), s.get("rush_touchdowns", 0),
             s.get("targets", 0), s.get("receptions", 0),
             s.get("receiving_yards", 0), s.get("receiving_touchdowns", 0),
+            booms.get(key, 0),
         ])
+        if booms.get(key, 0) >= BOOM_STAR:
+            ws.cell(row=ws.max_row, column=15).font = boom_font
         if pos == "RB" and key in elite_rcv:
             elite_rows.append(ws.max_row)
     # Five-band stat heat map (the hand-painted key, automated): points and
@@ -1547,14 +1576,14 @@ def write_cheatsheet(
         for c in range(11, 15):   # Tgt / Rec / ReYds / ReTD
             ws.cell(row=r, column=c).font = rcv_font
     ws.freeze_panes = "C2"
-    ws.auto_filter.ref = f"A1:N{ws.max_row}"
+    ws.auto_filter.ref = f"A1:O{ws.max_row}"
     ws.column_dimensions["B"].width = 22
     for c in ("A", "C", "D", "E", "F", "G"):
         ws.column_dimensions[c].width = 7
 
     ws = wb.create_sheet(f"{last_year} QB Stats"[:31])
     qb_headers = ["Rk", "Player", "Tm", "G", "FPTS", "PPG",
-                  "PaYds", "PaTD", "INT", "RuAtt", "RuYds", "RuTD"]
+                  "PaYds", "PaTD", "INT", "RuAtt", "RuYds", "RuTD", "20+"]
     ws.append(qb_headers)
     for c in range(1, len(qb_headers) + 1):
         ws.cell(row=1, column=c).font = header_font
@@ -1567,6 +1596,7 @@ def write_cheatsheet(
             s.get("pass_yards", 0), s.get("pass_touchdowns", 0),
             s.get("interceptions_thrown", 0),
             s.get("rush_attempts", 0), s.get("rush_yards", 0), s.get("rush_touchdowns", 0),
+            booms.get(key, 0),
         ])
     # One position: every column pools across the tab; INT graded inverted
     # (fewer picks = greener).

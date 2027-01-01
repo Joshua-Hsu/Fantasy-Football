@@ -139,6 +139,17 @@ a synthetic near-zero rating "ladder" on unrated players; `write_tiers_csv`
 treats any rating <= 0.5 (for a player with real production) as unrated and
 reseeds it from value, and `build_webapp_data` ignores such seeds — without
 this the tier derivation sees phantom gaps and emits singleton tiers.
+**Ceiling** (added 2027-01 from the 2026 draft review): `boom_games` counts
+each player's games of `BOOM_POINTS` (20)+ last season; `ValueRow.boom`
+carries it, the packet, master CSV, app cards and personal packet show it as
+the **`20+`** column, and `BOOM_STAR` (4)+ is bolded - among 2026-drafted
+RB/WRs, 4+ such games in 2025 repeated (5-6 in 2026) while 0-3 averaged 1.1.
+`LeagueConfig.star_premium` (default `STAR_PREMIUM` 0.25; CLI
+`--star-premium N`, 0 = off) multiplies an RB/WR/TE's priced value by
+`1 + N x boom rate`, inside `_assign_prices` after tier smoothing; the pool
+is conserved and QBs are untouched (the cap handles them). It is a deliberate
+tilt, not a market fit: the linear curve already priced 2026's stars at or
+above what the league paid, so keep it small.
 k-means is pure-Python (`kmeans_1d`) so this module needs no extra dependency.
 Manual tiers (the league's real tiers, from Yahoo prices + H2H) come in via the
 CLI `values --export`/`--tiers-file` CSV round-trip, keyed by entity `key`
@@ -159,7 +170,8 @@ both new tables are created by `create_all`, so no DB rebuild is needed.
 (optional `export` extra, openpyxl): per-position tabs in tier sections — tier
 note (hand-written, from the master CSV's `tier_note` column; auto "$ range"
 label otherwise) | Team | last-yr fantasy PPG | Starter | Tgt%/Rush% (RB/WR;
-TE gets Tgt%) | Rec$ | Bid | backup PPG | most-likely backup | Bid — plus a
+TE gets Tgt%) | Rec$ | Bid | backup PPG | most-likely backup | Bid (with a
+**20+** column after PPG on QB/RB/WR/TE tabs) — plus a
 **Team Stats** tab (HC/OC, PF, PA + PA/G, yards + yards/G, plays, Y/P,
 pass/rush yards + attempts + ranks, TD split, **vacated Tgt%/Rush%** = last-yr
 volume of players who left, and the QB/RB1/RB2/WR1-3/TE depth chart), a

@@ -163,22 +163,24 @@ def test_packet_position_sheet_layout_and_tabs(session, tmp_path):
         assert tab in wb.sheetnames
 
     ws = wb["RB"]
-    assert [c.value for c in ws[1][:16]] == [
-        "Tier", "Team", "PPG", "Starter", "Tgt%", "Rush%",
+    assert [c.value for c in ws[1][:17]] == [
+        "Tier", "Team", "PPG", "20+", "Starter", "Tgt%", "Rush%",
         "Rec$", "Yah$", "YahAvg$", "FP$", "Bid",
         "Bkp PPG", "Backup", "Bkp Tgt%", "Bkp Rush%", "Bkp Bid"]
     # Row 2 = best RB: hand-written tier note + depth-chart backup.
     assert ws["A2"].value == "Bell cows - pay up"
-    assert ws["D2"].value == "RB0"
-    assert float(ws["F2"].value) > 0        # RB0's rush-attempt share populated
+    assert ws["E2"].value == "RB0"
+    # "20+" = games of 20+ fantasy points last season, an integer per veteran.
+    assert isinstance(ws["D2"].value, int) and ws["D2"].value >= 0
+    assert float(ws["G2"].value) > 0        # RB0's rush-attempt share populated
     # Market columns sit between Rec$ and Bid on every position tab.
-    assert ws["H2"].value == 61 and ws["I2"].value == 63 and ws["J2"].value == 55
-    assert ws["M2"].value == "RB5"
+    assert ws["I2"].value == 61 and ws["J2"].value == 63 and ws["K2"].value == 55
+    assert ws["N2"].value == "RB5"
     # RB1's backup comes from the manual override.
-    rows = {ws.cell(row=r, column=4).value: r for r in range(2, ws.max_row + 1)}
-    assert ws.cell(row=rows["RB1"], column=13).value == "Hand Picked"
+    rows = {ws.cell(row=r, column=5).value: r for r in range(2, ws.max_row + 1)}
+    assert ws.cell(row=rows["RB1"], column=14).value == "Hand Picked"
     # A later RB with no depth entry falls back to next same-team RB.
-    assert ws.cell(row=rows["RB2"], column=13).value == "RB3"
+    assert ws.cell(row=rows["RB2"], column=14).value == "RB3"
 
     ts = wb["Team Stats"]
     header = [c.value for c in ts[1]]
@@ -191,10 +193,11 @@ def test_packet_position_sheet_layout_and_tabs(session, tmp_path):
     assert ts.cell(row=gb_row, column=qb_col).value == "Some QB"  # depth-chart starter
 
     # RB0's depth-chart backup (rb5) gets his usage shares in the Bkp columns.
-    assert float(ws.cell(row=2, column=15).value) > 0   # Bkp Rush%
+    assert float(ws.cell(row=2, column=16).value) > 0   # Bkp Rush%
 
     t2 = wb["2025 Top 200 Stats"]
     assert [c.value for c in t2[1][:7]] == ["Rk", "Player", "Tm", "Pos", "G", "FPTS", "PPG"]
+    assert t2.cell(row=1, column=15).value == "20+"   # appended last: heat-map columns keep their indexes
     assert t2["B2"].value == "RB0"        # top scorer first
     names = [t2.cell(row=r, column=2).value for r in range(2, t2.max_row + 1)]
     assert "K0" not in names              # kickers excluded
@@ -210,7 +213,7 @@ def test_packet_position_sheet_layout_and_tabs(session, tmp_path):
     r0 = db_rows["RB0"]
     # IF-guarded: a bare ref would render an empty Bid as 0 and mark the
     # whole board drafted at $0.
-    assert str(db.cell(row=r0, column=15).value) == "=IF('RB'!K2=\"\",\"\",'RB'!K2)"
+    assert str(db.cell(row=r0, column=15).value) == "=IF('RB'!L2=\"\",\"\",'RB'!L2)"
     # Paid (G) is a plain typed cell now - planned bids must not auto-mark
     # players as drafted; Drafted (F) still keys off Paid.
     assert db.cell(row=r0, column=7).value in (None, "")
@@ -1074,9 +1077,10 @@ def test_elite_receiving_rbs_highlighted(session, tmp_path):
 
     rb = wb["RB"]
     tgt_col = [c.value for c in rb[1]].index("Tgt%") + 1
+    name_col = [c.value for c in rb[1]].index("Starter") + 1
     rb_marks = {}
     for r in range(2, rb.max_row + 1):
-        name = rb.cell(row=r, column=4).value
+        name = rb.cell(row=r, column=name_col).value
         if name:
             cell = rb.cell(row=r, column=tgt_col)
             rb_marks[name] = (cell.font.b, bool(cell.font.underline))

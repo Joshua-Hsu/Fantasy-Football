@@ -11,7 +11,10 @@ from fantasy_football.models import Game, Player, PlayerGameStats, Season, Team,
 from fantasy_football.valuation import (
     LeagueConfig,
     ValueRow,
+    _assign_prices,
     _replacement_values,
+    boom_games,
+    boom_rate,
     compute_values,
     kmeans_1d,
 )
@@ -176,3 +179,43 @@ def test_min_games_keeps_named_roster_players(session):
                           keep_names={name.lower()})["RB"]
     assert [r.name for r in kept] == [name]
     assert kept[0].team == rows[0].team
+
+
+def test_boom_games_counts_twenty_point_games(session):
+    _seed(session)
+    booms = boom_games(session, 2025)
+    # RB0: 150 yds + TD = 21.0 -> one boom game; RB1: 120 + TD = 18.0 -> none.
+    assert booms["prb0"] == 1
+    assert booms["prb1"] == 0          # played, never got there (present, not missing)
+    values = compute_values(session, year=2025, config=LeagueConfig(teams=1, budget=50))
+    by_name = {r.name: r for r in values["RB"]}
+    assert by_name["RB0"].boom == 1 and by_name["RB1"].boom == 0
+    assert all(r.boom == 0 for r in values["DST"])
+    # Rate has a games floor so a short season is not an every-week ceiling.
+    assert boom_rate(4, 4) == pytest.approx(0.5)
+    assert boom_rate(8, 16) == pytest.approx(0.5)
+    assert boom_rate(0, 16) == 0.0
+
+
+def _priced(premium):
+    ents = [
+        {"key": "a", "position": "RB", "tier": 1, "vor": 100.0, "boom": 8, "games": 16},
+        {"key": "b", "position": "RB", "tier": 2, "vor": 100.0, "boom": 0, "games": 16},
+        {"key": "q", "position": "QB", "tier": 1, "vor": 100.0, "boom": 8, "games": 16},
+    ]
+    _assign_prices(ents, LeagueConfig(teams=1, budget=100, star_premium=premium),
+                   tier_smoothing=0.5)
+    return {e["key"]: e["dollars"] for e in ents}
+
+
+def test_star_premium_tilts_the_curve_and_conserves_the_pool():
+    flat = _priced(0.0)
+    assert flat["a"] == pytest.approx(flat["b"]) == pytest.approx(flat["q"])
+    tilted = _priced(1.0)
+    # Same points over replacement; the back with 8 boom games in 16 is worth
+    # 1 + 1.0 x 0.5 = 1.5x the share of the one with none.
+    assert (tilted["a"] - 1) / (tilted["b"] - 1) == pytest.approx(1.5, abs=0.02)
+    # QBs are left alone (the market cap handles them), so QB == the flat RB.
+    assert tilted["q"] == pytest.approx(tilted["b"])
+    # The premium redistributes dollars; it does not create them.
+    assert sum(tilted.values()) == pytest.approx(sum(flat.values()), abs=0.3)
