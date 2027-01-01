@@ -46,16 +46,72 @@ graded; none are pending.
 3. **Waivers were the strength, lineups the weakness.** Waiver sheets hit
    72%. Lineup calls were a coin flip. The lineup misses cluster in three
    patterns, below.
-4. **The sheet was right and unused in the playoffs.** Pat Bryant was the
-   sheet's first claim three weeks running (17.9, 22.1, then week 17) and
-   was never claimed; the week-16 TE and DST first choices also out-scored
-   what started. Roughly 30 points in the semifinal. In July, decide
-   whether sheets go out earlier (Tuesday morning local) or with a one-line
-   "do this now" summary.
+4. **The playoff sheets named the right players, but they were not
+   gettable.** Pat Bryant was the sheet's first claim three weeks running
+   (17.9, 22.1) and was never available: another manager spent his
+   remaining budget on him to stay out of the losers' bracket (owner,
+   2027-01-01). The sheets were written without the owner's wire and said
+   'if available'; a sheet is only worth grading against players who were
+   actually on the wire. Ask for the wire screenshot before writing one.
 5. **The owner's instincts beat the model on his own players.** Evans in
    week 5, Rhamondre in week 12, the Giants DST, holding Corum all year.
    When the owner states a preference as a question, run his case first
    (already in PREFERENCES).
+
+## Draft lessons (from `league/draft_results.2026.csv` joined to 2026 production)
+
+The owner's read: depth made the season easy (few forced pickups) but
+capped the ceiling - no Gibbs or Smith-Njigba who wins a week by himself.
+The numbers agree.
+
+| Team | Top pick | Top-2 spend | $1-3 players | 20+ point games from drafted players |
+|---|---|---|---|---|
+| Ja'mon Ra (one seed, beat us) | Gibbs $74 | $137 | 8 | 36 |
+| Lord Pretty Flacco Jodye (two seed) | Jeanty $60 | $118 | 9 | 34 |
+| **Us (POST2B)** | Hampton $48 | **$74, lowest in the league** | **2, fewest** | 20 |
+
+Returns by price for drafted RB/WR, weeks 1-16:
+
+| Price | Players | Avg points | Avg 20+ games | Points per $ |
+|---|---|---|---|---|
+| $40+ | 20 | 203 | 4.0 | 3.5 |
+| $25-39 | 17 | 148 | 1.9 | 5.0 |
+| $15-24 | 11 | 146 | 1.6 | 7.8 |
+| $8-14 | 13 | 126 | 1.2 | 11.9 |
+| $4-7 | 12 | 125 | 1.2 | 23.0 |
+| $1-3 | 47 | 80 | 0.4 | 62.7 |
+
+1. **The middle is the dead zone.** A $25-39 player scored what a $15-24
+   player scored, and only about 20 points more than a $4-14 player, at
+   three to five times the price. Week-winning games (20+) live almost
+   only in the $40+ tier: 4.0 a season against under 2 everywhere else.
+   We put $61 into that middle (Rice $26, Jacobs $22, Adams $13) and got
+   two 20-point games from it.
+2. **Buy two stars, fill with $1-7.** Both top seeds spent $118-137 on two
+   players and carried eight or nine $1-3 players. Gibbs (11 games of 20+)
+   and Smith-Njigba (10) were on the same roster. The wire replaces depth:
+   the best undrafted backs and receivers (Braelon Allen 162, Coleman 150,
+   E. Johnson 137, Bryant 133) matched the $4-14 tier. It does not replace
+   stars.
+3. **Our one expensive pick missed.** Hampton at $48 finished RB23 with no
+   20-point game. Structure matters less than hitting the top pick: spend
+   the big money on players with a proven ceiling, not a projected role.
+4. **Our cheap picks were the good ones.** Corum $7 (RB14), Jameson $11
+   (WR11), Rhamondre $11 (RB17), Higgins $19 (WR10), Maye $6. The tier
+   process finds value at $5-20; keep it for that part of the draft.
+5. **No paying for QB is confirmed.** Burrow $6, Purdy $1, Young $1, Goff
+   $3, Prescott $6 each had six to eight 20-point games. One QB at $1-6.
+6. **Draft a $1-3 tight end.** We drafted none and streamed the slot all
+   year at under 5 points a game. Likely $2, Kittle $3, Kelce $1 and
+   Fannin $3 all returned 150-190 points.
+7. **$1 each on kicker and defense, and spend the whole budget.** We paid
+   $11 for the Rams DST and Aubrey and left $7 unspent. That $16 is the
+   difference between a $48 top pick and a $64 one.
+
+**Plan for the 2027 draft:** two players at $55-75 with a history of
+20-point games (at least one RB), nothing between $20 and $40 unless it is
+a clear tier discount, five or six targets at $5-15 from the tier sheet,
+then $1-3 fills including a TE, one QB, K and DST at $1, $0 left over.
 
 ## The three lineup failure patterns
 
@@ -87,6 +143,10 @@ graded; none are pending.
    season and backfill if so.
 6. **TE and DST.** Both slots were streamed by the week and both were
    below replacement in the playoffs. Worth a draft-day rule for 2027.
+7. **Ceiling in the valuation.** `compute_values` prices points linearly
+   (VOR), so it cannot see that 20-point games cluster in the top tier.
+   Add a boom-rate column (games of 20+ per season) to the master and the
+   packet, and a star premium to the dollar curve, before the 2027 draft.
 
 ## Off-season state (what is switched off)
 
