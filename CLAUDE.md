@@ -255,6 +255,12 @@ in SQLite, so anything bypassing this helper loses referential integrity.
 
 ## In-season decision discipline
 
+**Off-season (since 2027-01-01):** the 2026 season is closed. The Tuesday
+Routine and the scheduled Actions (`dvp.yml`, `season-tiers.yml`,
+`archive-week.yml`, `yahoo-values.yml`) are disabled. Read
+**`SEASON_REVIEW_2026.md`** first: it has the graded results, the open
+engineering items and the July restart checklist.
+
 **Read `PREFERENCES.md` first** - before `PLAYBOOK.md`, for any roster
 recommendation. It holds the owner's standing calls (roster holds, waiver
 rules, lineup rules, reporting preferences, things rejected), one bullet each
