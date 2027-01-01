@@ -43,6 +43,30 @@ DEFAULT_TIER_K = {"QB": 6, "RB": 8, "WR": 8, "TE": 6, "K": 5, "DST": 6}
 #: Projected games used to turn points-per-game into a full-season figure.
 PROJECTED_GAMES = 17
 
+#: A "boom" game: the fantasy-point line at which one player wins a week by
+#: himself. The 2026 draft review (SEASON_REVIEW_2026.md) found these games
+#: cluster in the top price tier - 4.0 a season for $40+ RB/WRs against
+#: under 2 everywhere else - which linear points-over-replacement cannot see.
+BOOM_POINTS = 20.0
+#: Default star premium: each RB/WR/TE's priced value is multiplied by
+#: ``1 + STAR_PREMIUM x boom rate`` (boom games per game played), so the
+#: dollar curve tilts toward players with a proven ceiling and the mid-priced
+#: "depth" tier gives the money back. 0 = the linear curve. Kept small on
+#: purpose: back-tested on the 2026 draft (2025 production, the pre-draft
+#: tiers), the linear curve ALREADY priced the top tier at or above what the
+#: league paid (Gibbs $94 vs $74 paid), and every step of premium moved the
+#: board further from market prices (mean error $11.1 at 0, $12.1 at 0.75).
+#: The premium is a deliberate tilt, not a market fit; raise it with
+#: ``--star-premium`` to see a steeper board.
+STAR_PREMIUM = 0.25
+#: Boom games in a season that mark a repeatable ceiling. Among RB/WRs drafted
+#: in 2026, players with 4+ such games in 2025 averaged 5-6 again in 2026;
+#: players with 0-3 averaged 1.1. The packet highlights this line.
+BOOM_STAR = 4
+#: Games floor for the boom rate, so a short season (injury) is not read as
+#: an every-week ceiling.
+BOOM_MIN_GAMES = 8
+
 
 @dataclass(frozen=True)
 class LeagueConfig:
@@ -60,6 +84,8 @@ class LeagueConfig:
     #: RB1 money on a QB); the cap encodes what the room will really pay, and
     #: the excess dollars flow back to the uncapped positions.
     price_caps: dict[str, float] = field(default_factory=lambda: {"QB": 30.0})
+    #: Ceiling premium on RB/WR/TE prices (see ``STAR_PREMIUM``); 0 disables.
+    star_premium: float = STAR_PREMIUM
 
     @property
     def roster_size(self) -> int:
@@ -90,6 +116,7 @@ class ValueRow(NamedTuple):
     pos_rank: int       # rank within position by value
     overall_rank: int   # rank across all positions by value
     is_rookie: bool     # no prior stats (placeholder until tiered by hand)
+    boom: int = 0       # games of BOOM_POINTS+ in the most recent season
 
 
 # --- Value: gather season totals -------------------------------------------
@@ -144,6 +171,34 @@ def _player_entities(session: Session, years: list[int], rules: ScoringRules) ->
         )
         ent["seasons"][int(year)] = (int(games or 0), float(points or 0.0))
     return entities
+
+
+def boom_games(session: Session, year: int, rules: ScoringRules = DEFAULT_RULES,
+               threshold: float = BOOM_POINTS) -> dict[str, int]:
+    """{p<slug>: games of ``threshold``+ fantasy points} in ``year``'s regular season.
+
+    Every player with a stat line that season is present (0 when he never got
+    there), so "no entry" means "did not play" rather than "no ceiling".
+    """
+    expr = score_expression(rules)
+    query = (
+        select(Player.slug, expr)
+        .join(PlayerGameStats, PlayerGameStats.player_id == Player.id)
+        .join(Game, Game.id == PlayerGameStats.game_id)
+        .where(Game.season_year == year, Game.season_type == "regular")
+    )
+    out: dict[str, int] = {}
+    for slug, points in session.execute(query):
+        if not slug:
+            continue
+        key = f"p{slug}"
+        out[key] = out.get(key, 0) + (1 if float(points or 0.0) >= threshold else 0)
+    return out
+
+
+def boom_rate(boom: int, games: int) -> float:
+    """Boom games per game played, with a games floor (``BOOM_MIN_GAMES``)."""
+    return boom / max(int(games or 0), BOOM_MIN_GAMES) if boom else 0.0
 
 
 def _defense_entities(
@@ -382,6 +437,11 @@ def _assign_prices(
         for m in members:
             raw = max(m["vor"], 0.0)
             m["_svor"] = tier_smoothing * mean + (1 - tier_smoothing) * raw
+            # Star premium: a proven week-winning ceiling is worth more than
+            # its points (RB/WR/TE only - QBs are capped by the market).
+            if config.star_premium and m["position"] in FLEX_POSITIONS:
+                m["_svor"] *= 1 + config.star_premium * boom_rate(
+                    m.get("boom", 0), m.get("games", 0))
 
     n_rostered = config.teams * config.roster_size
     reserve = max(n_rostered - len(fixed), 0)            # $1 per non-fixed slot
@@ -508,8 +568,10 @@ def compute_values(
                     if int(e.get("games") or 0) >= min_games
                     or e["name"].lower() in keep]
 
+    booms = boom_games(session, latest, rules)
     for e in entities:
         e["is_rookie"] = e["position"] != "DST" and not e["seasons"]
+        e["boom"] = booms.get(e["key"], 0)
 
     by_position: dict[str, list[dict]] = {}
     for ent in entities:
@@ -570,6 +632,7 @@ def compute_values(
                 kmeans_tier=e["kmeans_tier"], vor=round(e["vor"], 1),
                 dollars=max(1, round(e["dollars"])),  # bids are whole dollars
                 pos_rank=e["pos_rank"], overall_rank=e["overall_rank"], is_rookie=e["is_rookie"],
+                boom=e.get("boom", 0),
             )
             for e in by_position.get(pos, [])
         ]

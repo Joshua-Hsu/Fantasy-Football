@@ -481,7 +481,9 @@ def _league_config(args: argparse.Namespace):
             caps[pos] = value
         else:
             caps.pop(pos, None)
-    return LeagueConfig(teams=args.teams, budget=args.budget, price_caps=caps)
+    premium = getattr(args, "star_premium", None)
+    extra = {} if premium is None else {"star_premium": max(float(premium), 0.0)}
+    return LeagueConfig(teams=args.teams, budget=args.budget, price_caps=caps, **extra)
 
 
 def _read_tier_notes(path: str | None) -> dict[tuple[str, int], str]:
@@ -1687,6 +1689,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_values.add_argument("--budget", type=int, default=200, help="Auction budget (default 200)")
     p_values.add_argument("--price-cap", action="append", dest="price_caps",
                         metavar="POS=N", help="Market price ceiling, e.g. QB=30 (repeatable; POS=0 removes the default QB cap)")
+    p_values.add_argument("--star-premium", type=float, default=None, dest="star_premium",
+                        help="Ceiling premium on RB/WR/TE prices: value x (1 + N x 20+-point games per game). "
+                             "Default 0.25; 0 = linear points-over-replacement")
     p_values.add_argument(
         "--tiers-file", default=None, dest="tiers_file",
         help="CSV of manual tier overrides (columns: key,manual_tier)",
@@ -1916,6 +1921,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_sheet.add_argument("--budget", type=int, default=200)
     p_sheet.add_argument("--price-cap", action="append", dest="price_caps",
                         metavar="POS=N", help="Market price ceiling, e.g. QB=30 (repeatable; POS=0 removes the default QB cap)")
+    p_sheet.add_argument("--star-premium", type=float, default=None, dest="star_premium",
+                        help="Ceiling premium on RB/WR/TE prices: value x (1 + N x 20+-point games per game). "
+                             "Default 0.25; 0 = linear points-over-replacement")
     p_sheet.add_argument("--tiers-file", default=None, dest="tiers_file",
                         help="CSV of hard-set tiers (key,manual_tier) to override computed tiers")
     p_sheet.add_argument("--depth-overrides", default="depth_overrides.csv", dest="depth_overrides",
@@ -1933,6 +1941,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_webapp.add_argument("--budget", type=int, default=200)
     p_webapp.add_argument("--price-cap", action="append", dest="price_caps",
                         metavar="POS=N", help="Market price ceiling, e.g. QB=30 (repeatable; POS=0 removes the default QB cap)")
+    p_webapp.add_argument("--star-premium", type=float, default=None, dest="star_premium",
+                        help="Ceiling premium on RB/WR/TE prices: value x (1 + N x 20+-point games per game). "
+                             "Default 0.25; 0 = linear points-over-replacement")
     p_webapp.add_argument(
         "--depth", type=int, default=None,
         help="Max players per position in the pick game (default: draftable depth per position)",
